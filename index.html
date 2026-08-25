@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Block Breaker Klasik</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            background: linear-gradient(135deg, #12002b, #2a085c);
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            text-align: center;
+        }
+        canvas {
+            background: #0d0122;
+            border: 4px solid #6b26d9;
+            border-radius: 12px;
+            box-shadow: 0 0 30px rgba(138, 43, 226, 0.4);
+            display: block;
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 15px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 18px;
+            font-weight: bold;
+            pointer-events: none;
+            text-shadow: 0 0 5px #000;
+        }
+        #start-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(13, 1, 34, 0.85);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+        }
+        h1 {
+            font-size: 36px;
+            color: #00ffff;
+            text-shadow: 0 0 10px #00ffff;
+            margin-bottom: 10px;
+        }
+        p {
+            font-size: 14px;
+            color: #ddd;
+            margin-bottom: 20px;
+            max-width: 80%;
+        }
+        button {
+            padding: 12px 28px;
+            font-size: 18px;
+            font-weight: bold;
+            color: #fff;
+            background: linear-gradient(45deg, #ff007f, #7928ca);
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            box-shadow: 0 0 15px rgba(255, 0, 127, 0.5);
+            transition: transform 0.2s;
+        }
+        button:hover {
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="480" height="600"></canvas>
+    
+    <div class="ui-overlay">
+        <div>SKOR: <span id="score">0</span></div>
+        <div>NYAWA: <span id="lives">3</span></div>
+    </div>
+
+    <div id="start-screen">
+        <h1>BLOCK BREAKER</h1>
+        <p>Gunakan Mouse, Tombol Panah (Kiri/Kanan), atau Usapan Layar untuk menggerakkan Paddle. Hancurkan semua balok dan ambil Power-Up!</p>
+        <button id="start-btn" onclick="startGame()">Mulai Game</button>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+const scoreEl = document.getElementById("score");
+const livesEl = document.getElementById("lives");
+const startScreen = document.getElementById("start-screen");
+
+// Pengaturan Game
+let score = 0;
+let lives = 3;
+let gameOver = false;
+let gameRunning = false;
+
+// Papan (Paddle)
+const paddle = {
+    height: 12,
+    width: 90,
+    x: (canvas.width - 90) / 2,
+    y: canvas.height - 25,
+    speed: 7,
+    dx: 0,
+    hasLaser: false,
+    laserTimer: 0
+};
+
+// Bola
+let balls = [];
+
+function createBall(x, y, dx, dy) {
+    return {
+        x: x || canvas.width / 2,
+        y: y || canvas.height - 40,
+        radius: 7,
+        speed: 5,
+        dx: dx || (Math.random() - 0.5) * 6,
+        dy: dy || -5
+    };
+}
+
+// Balok
+const brickRowCount = 5;
+const brickColumnCount = 7;
+const brickPadding = 8;
+const brickOffsetTop = 60;
+const brickOffsetLeft = 18;
+const brickWidth = 58;
+const brickHeight = 22;
+
+const brickColors = [
+    { hp: 3, color: "#ff0055", label: "Keras" },
+    { hp: 2, color: "#00e5ff", label: "Sedang" },
+    { hp: 1, color: "#ffcc00", label: "Mudah" },
+    { hp: 2, color: "#00ff66", label: "Sedang" },
+    { hp: 1, color: "#ff00ff", label: "Mudah" }
+];
+
+let bricks = [];
+
+function initBricks() {
+    bricks = [];
+    for (let c = 0; c < brickColumnCount; c++) {
+        bricks[c] = [];
+        for (let r = 0; r < brickRowCount; r++) {
+            let config = brickColors[r % brickColors.length];
+            bricks[c][r] = { 
+                x: 0, 
+                y: 0, 
+                hp: config.hp, 
+                maxHp: config.hp, 
+                color: config.color 
+            };
+        }
+    }
+}
+
+// Power-Up & Laser
+let powerUps = [];
+let lasers = [];
+
+function createPowerUp(x, y) {
+    const types = ['WIDE', 'MULTIBALL', 'LASER'];
+    const type = types[Math.floor(Math.random() * types.length)];
+    powerUps.push({ x, y, type, radius: 10, dy: 2 });
+}
+
+// Kontrol
+let rightPressed = false;
+let leftPressed = false;
+
+document.addEventListener("keydown", (e) => {
+    if (e.key === "Right" || e.key === "ArrowRight") rightPressed = true;
+    if (e.key === "Left" || e.key === "ArrowLeft") leftPressed = true;
+});
+
+document.addEventListener("keyup", (e) => {
+    if (e.key === "Right" || e.key === "ArrowRight") rightPressed = false;
+    if (e.key === "Left" || e.key === "ArrowLeft") leftPressed = false;
+});
+
+document.addEventListener("mousemove", (e) => {
+    const relativeX = e.clientX - canvas.getBoundingClientRect().left;
+    if (relativeX > 0 && relativeX < canvas.width) {
+        paddle.x = relativeX - paddle.width / 2;
+    }
+});
+
+canvas.addEventListener("touchmove", (e) => {
+    e.preventDefault();
+    const relativeX = e.touches[0].clientX - canvas.getBoundingClientRect().left;
+    if (relativeX > 0 && relativeX < canvas.width) {
+        paddle.x = relativeX - paddle.width / 2;
+    }
+}, { passive: false });
+
+// Game Loop Functions
+function drawBall(ball) {
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = "#ffffff";
+    ctx.fill();
+    ctx.closePath();
+    ctx.shadowBlur = 0;
+}
+
+function drawPaddle() {
+    ctx.beginPath();
+    ctx.roundRect(paddle.x, paddle.y, paddle.width, paddle.height, 6);
+    ctx.fillStyle = paddle.hasLaser ? "#ff0055" : "#00ffff";
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = paddle.hasLaser ? "#ff0055" : "#00ffff";
+    ctx.fill();
+    ctx.closePath();
+    ctx.shadowBlur = 0;
+}
+
+function drawBricks() {
+    for (let c = 0; c < brickColumnCount; c++) {
+        for (let r = 0; r < brickRowCount; r++) {
+            let b = bricks[c][r];
+            if (b.hp > 0) {
+                let brickX = c * (brickWidth + brickPadding) + brickOffsetLeft;
+                let brickY = r * (brickHeight + brickPadding) + brickOffsetTop;
+                b.x = brickX;
+                b.y = brickY;
+
+                ctx.beginPath();
+                ctx.roundRect(brickX, brickY, brickWidth, brickHeight, 4);
+                ctx.fillStyle = b.color;
+                ctx.globalAlpha = b.hp / b.maxHp; // Menjadi redup/transparan jika retak
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+                ctx.closePath();
+
+                // Efek retakan jika terkena pukulan
+                if (b.hp < b.maxHp) {
+                    ctx.strokeStyle = "#000";
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.moveTo(brickX + 5, brickY + 5);
+                    ctx.lineTo(brickX + brickWidth - 5, brickY + brickHeight - 5);
+                    ctx.stroke();
+                }
+            }
+        }
+    }
+}
+
+function drawPowerUps() {
+    powerUps.forEach((p, index) => {
+        p.y += p.dy;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fillStyle = p.type === 'WIDE' ? '#00ff00' : p.type === 'MULTIBALL' ? '#ffff00' : '#ff00ff';
+        ctx.fill();
+        ctx.closePath();
+
+        // Cek interaksi dengan Paddle
+        if (p.y + p.radius >= paddle.y && p.x >= paddle.x && p.x <= paddle.x + paddle.width) {
+            if (p.type === 'WIDE') {
+                paddle.width = 130;
+                setTimeout(() => paddle.width = 90, 8000);
+            } else if (p.type === 'MULTIBALL') {
+                balls.push(createBall(paddle.x + paddle.width / 2, paddle.y - 10, 3, -5));
+                balls.push(createBall(paddle.x + paddle.width / 2, paddle.y - 10, -3, -5));
+            } else if (p.type === 'LASER') {
+                paddle.hasLaser = true;
+                paddle.laserTimer = 300; // Hitungan tembakan
+            }
+            powerUps.splice(index, 1);
+        } else if (p.y > canvas.height) {
+            powerUps.splice(index, 1);
+        }
+    });
+}
+
+function handleLasers() {
+    if (paddle.hasLaser && paddle.laserTimer > 0) {
+        if (paddle.laserTimer % 20 === 0) {
+            lasers.push({ x: paddle.x + 10, y: paddle.y, dy: -8 });
+            lasers.push({ x: paddle.x + paddle.width - 10, y: paddle.y, dy: -8 });
+        }
+        paddle.laserTimer--;
+        if (paddle.laserTimer <= 0) paddle.hasLaser = false;
+    }
+
+    lasers.forEach((l, index) => {
+        l.y += l.dy;
+        ctx.fillStyle = '#ff0055';
+        ctx.fillRect(l.x - 2, l.y, 4, 10);
+
+        // Tabrakan Laser dengan Balok
+        for (let c = 0; c < brickColumnCount; c++) {
+            for (let r = 0; r < brickRowCount; r++) {
+                let b = bricks[c][r];
+                if (b.hp > 0) {
+                    if (l.x > b.x && l.x < b.x + brickWidth && l.y > b.y && l.y < b.y + brickHeight) {
+                        b.hp--;
+                        score += 10;
+                        lasers.splice(index, 1);
+                        if (b.hp === 0 && Math.random() < 0.3) createPowerUp(b.x + brickWidth/2, b.y);
+                        return;
+                    }
+                }
+            }
+        }
+
+        if (l.y < 0) lasers.splice(index, 1);
+    });
+}
+
+function collisionDetection() {
+    for (let c = 0; c < brickColumnCount; c++) {
+        for (let r = 0; r < brickRowCount; r++) {
+            let b = bricks[c][r];
+            if (b.hp > 0) {
+                balls.forEach(ball => {
+                    if (
+                        ball.x > b.x &&
+                        ball.x < b.x + brickWidth &&
+                        ball.y > b.y &&
+                        ball.y < b.y + brickHeight
+                    ) {
+                        ball.dy = -ball.dy;
+                        b.hp--;
+                        score += 10;
+                        scoreEl.innerText = score;
+
+                        if (b.hp === 0 && Math.random() < 0.25) {
+                            createPowerUp(b.x + brickWidth / 2, b.y + brickHeight);
+                        }
+
+                        // Cek Menang
+                        checkWin();
+                    }
+                });
+            }
+        }
+    }
+}
+
+function checkWin() {
+    let allCleared = true;
+    for (let c = 0; c < brickColumnCount; c++) {
+        for (let r = 0; r < brickRowCount; r++) {
+            if (bricks[c][r].hp > 0) allCleared = false;
+        }
+    }
+    if (allCleared) {
+        alert("SELAMAT! Anda Menang!");
+        document.location.reload();
+    }
+}
+
+function update() {
+    if (!gameRunning) return;
+
+    // Gerakan Paddle
+    if (rightPressed && paddle.x < canvas.width - paddle.width) {
+        paddle.x += paddle.speed;
+    } else if (leftPressed && paddle.x > 0) {
+        paddle.x -= paddle.speed;
+    }
+
+    // Gerakan Bola & Pantulan
+    balls.forEach((ball, index) => {
+        ball.x += ball.dx;
+        ball.y += ball.dy;
+
+        // Dinding Kiri/Kanan
+        if (ball.x + ball.radius > canvas.width || ball.x - ball.radius < 0) {
+            ball.dx = -ball.dx;
+        }
+
+        // Dinding Atas
+        if (ball.y - ball.radius < 0) {
+            ball.dy = -ball.dy;
+        }
+
+        // Pantulan Paddle (Sudut pantul variatif sesuai titik sentuh)
+        if (
+            ball.y + ball.radius >= paddle.y &&
+            ball.x >= paddle.x &&
+            ball.x <= paddle.x + paddle.width
+        ) {
+            let hitPoint = (ball.x - (paddle.x + paddle.width / 2)) / (paddle.width / 2);
+            ball.dx = hitPoint * 5;
+            ball.dy = -Math.abs(ball.dy);
+        }
+
+        // Jatuh ke Bawah
+        if (ball.y + ball.radius > canvas.height) {
+            balls.splice(index, 1);
+        }
+    });
+
+    // Cek jika seluruh bola habis
+    if (balls.length === 0) {
+        lives--;
+        livesEl.innerText = lives;
+        if (lives === 0) {
+            alert("GAME OVER! Skor Anda: " + score);
+            document.location.reload();
+        } else {
+            balls.push(createBall());
+            paddle.x = (canvas.width - paddle.width) / 2;
+        }
+    }
+
+    collisionDetection();
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    drawBricks();
+    drawPaddle();
+    balls.forEach(drawBall);
+    drawPowerUps();
+    handleLasers();
+
+    update();
+
+    if (gameRunning) {
+        requestAnimationFrame(draw);
+    }
+}
+
+function startGame() {
+    startScreen.style.display = "none";
+    initBricks();
+    balls.push(createBall());
+    gameRunning = true;
+    draw();
+}
+</script>
+
+</body>
+</html>
